@@ -28,7 +28,7 @@ def guard():
  if request.method in ('POST','PUT') and request.headers.get('Origin') and request.headers['Origin']!=os.environ.get('VINTORA_ORIGIN',request.host_url.rstrip('/')): return error('Geçersiz kaynak',403)
 @app.get('/')
 def home(): return send_file(ROOT/'index.html')
-    @app.get('/favicon.png')
+@app.get('/favicon.png')
 def favicon():
     return send_file(ROOT / 'favicon.png')
 @app.get('/api/session')
