@@ -55,13 +55,13 @@ def products():
      u=urlsplit(link); assert u.scheme=='https' and u.netloc in ('shopier.com','www.shopier.com') and u.path not in ('','/')
     assert isinstance(p['photo'],str) and len(p['photo'])<=2800000 and (not p['photo'] or re.fullmatch(r'data:image/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+',p['photo']))
   except (AssertionError,KeyError,TypeError): return error('Geçersiz ürün')
-  c.execute('UPDATE catalog SET data=? WHERE id=1',(json.dumps(rows),));return ('',204)
+  c.execute('UPDATE catalog SET data=%s WHERE id=1',(json.dumps(rows),));return ('',204)
 @app.route('/api/orders',methods=['GET','POST'])
 def orders():
  with db() as c:
   if request.method=='GET':
    if not session.get('admin'):return error('Yetkisiz',401)
-   return jsonify([json.loads(r[0]) for r in c.execute('SELECT data FROM orders ORDER BY rowid DESC')])
+   return jsonify([json.loads(r[0]) for r in c.execute('SELECT data FROM orders ORDER BY created_at DESC')])
   return error('Sipariş ve ödeme Shopier üzerinden yapılır.',405)
   d=request.get_json(silent=True) or {}; contact=d.get('contact'); cart=d.get('cart');
   if not isinstance(contact,str) or not re.fullmatch(r'@?[a-zA-Z0-9_.]{1,30}',contact) or not isinstance(cart,dict) or not cart:return error('Geçersiz talep')
@@ -71,5 +71,5 @@ def orders():
    if not p or type(q) is not int or not 1<=q<=p['stock']:return error('Stok değişti; sepeti kontrol et')
    items.append(dict(name=p['name'],qty=q,price=p['price']));total+=round(p['price']*100)*q
   id=secrets.token_hex(6);o=dict(id=id,contact=contact,items=items,total=total/100,status='Talep')
-  c.execute('INSERT INTO orders VALUES (?,?)',(id,json.dumps(o)));return jsonify(id=id),201
+  c.execute('INSERT INTO orders (id,data) VALUES (%s,%s)',(id,json.dumps(o)));return jsonify(id=id),201
 if __name__=='__main__': app.run(host='127.0.0.1',port=5000)
