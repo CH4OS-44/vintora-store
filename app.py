@@ -1,3 +1,4 @@
+import psycopg
 import os, json, sqlite3, secrets, hmac, re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -9,10 +10,18 @@ app.config.update(MAX_CONTENT_LENGTH=24*1024*1024, SESSION_COOKIE_HTTPONLY=True,
 password=os.environ.get('VINTORA_PASSWORD')
 if not password or len(password)<12: raise RuntimeError('VINTORA_PASSWORD en az 12 karakter olmalı.')
 password_hash=generate_password_hash(password)
-DB=Path(os.environ.get('VINTORA_DB',str(ROOT/'store.sqlite3')))
-def db(): return sqlite3.connect(DB)
+import psycopg
+
+DATABASE_URL = os.environ["DATABASE_URL"]
+
+def db():
+    return psycopg.connect(DATABASE_URL, sslmode="require")
+
 with db() as c:
- c.execute('CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY, data TEXT)'); c.execute('CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, data TEXT)'); c.execute('INSERT OR IGNORE INTO catalog VALUES (1,?)',((ROOT/'demo.json').read_text(),))
+    c.execute("CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY, data TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, data TEXT, created_at TIMESTAMPTZ DEFAULT NOW())")
+    c.execute("INSERT INTO catalog (id, data) VALUES (1, %s) ON CONFLICT (id) DO NOTHING", ((ROOT / "demo.json").read_text(),))
+
 def catalog(c): return json.loads(c.execute('SELECT data FROM catalog WHERE id=1').fetchone()[0])
 def error(msg,status=400): return jsonify(error=msg),status
 @app.before_request
