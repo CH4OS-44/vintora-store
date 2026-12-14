@@ -1,0 +1,13 @@
+@app.get('/admin')
+def admin_page():
+    return send_file(ROOT / 'Vintora_Admin' / 'admin.html', max_age=0)
+
+@app.get('/admin-assets/<name>')
+def admin_assets(name):
+    if name not in ('admin.webmanifest', 'admin-icon.png', 'admin-192.png', 'admin-512.png'):
+        return '', 404
+    return send_file(ROOT / 'Vintora_Admin' / name)
+
+@app.get('/admin-sw.js')
+def admin_sw():
+    return send_file(ROOT / 'Vintora_Admin' / 'admin-sw.js', max_age=0)

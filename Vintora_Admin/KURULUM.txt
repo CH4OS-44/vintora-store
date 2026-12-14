@@ -1,0 +1,7 @@
+1. ZIP'i çıkar. Vintora_Admin klasörünü içindeki dosyalarla GitHub deposunun köküne yükle (app.py ile aynı seviyede).
+2. APP_PY_EKLE.txt içindeki kodu app.py dosyasında en sondaki if __name__ == '__main__' satırından ÖNCE, sol hizadan ekle. Mevcut kodu silme.
+3. Commit et, Render deploy başarılı olana kadar bekle.
+4. https://vintorastore.online/admin aç ve mevcut yönetici şifrenle giriş yap.
+5. Windows Chrome/Edge: menüden uygulama olarak yükle. Android Chrome: menü > Ana ekrana ekle / Uygulamayı yükle.
+6. Bir deneme ürünüyle ekleme, düzenleme, silme ve iki cihazdan yenileme işlemlerini kontrol et.
+Bu bir PWA, EXE/APK değildir. İnternet gerekir. Yönetim API'si mevcut oturum korumasını kullanır. Giriş ekranının adresi herkese açık, işlemler şifreye bağlıdır. Sunucuda test edilmedi. Eşzamanlı kayıtlarda mevcut API atomik sürüm kontrolü sağlamadığından aynı anda iki cihazdan düzenleme yapma. Shopier siparişleri bu API ile senkronize edilmez.
