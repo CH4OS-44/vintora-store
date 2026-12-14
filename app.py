@@ -148,6 +148,11 @@ def admin_sw():
 
 
 DROP_URL = 'https://vintorastore.online'
+def drop_template(title, message, button, link, token, confirmation=False):
+    safe_message = escape(message).replace(chr(10), '<br>')
+    footer = 'Bu isteği sen yapmadıysan mesajı yok sayabilirsin.' if confirmation else 'Bu mesajı VINTORA ürün duyurularına abone olduğun için aldın.'
+    return f'''<!doctype html><html lang="tr"><body style="margin:0;background:#090909;color:#eeeeee;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#090909"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#141414;border:1px solid #333333"><tr><td align="center" style="padding:24px;background:#090909;color:#eeeeee"><div style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:36px;font-weight:900;font-style:italic;letter-spacing:3px">VINTORA</div><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">🇬🇧 UK UNDERGROUND / ARCHIVE</div></td></tr><tr><td align="center"><img src="{DROP_URL}/static/drop-art.jpg" width="560" alt="VINTORA Underground Archive" style="display:block;width:100%;max-width:560px;height:auto;border:0"></td></tr><tr><td style="padding:28px;color:#eeeeee"><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">EXCLUSIVE ACCESS / 001</div><h1 style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:34px;font-style:italic;line-height:1.05;margin:16px 0;color:#eeeeee">{escape(title)}</h1><p style="font-size:16px;line-height:1.65;overflow-wrap:anywhere;color:#eeeeee">{safe_message}</p><table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c5e84b" style="padding:15px 22px"><a href="{escape(link,quote=True)}" style="color:#111111;text-decoration:none;font-weight:bold">{escape(button)} →</a></td></tr></table><p style="font-size:12px;letter-spacing:2px;color:#aaaaaa;margin-top:30px">NOT FOR EVERYONE. / OLD SOUL. NEW ERA.</p></td></tr><tr><td align="center" style="padding:22px;border-top:1px solid #333333;font-size:12px;line-height:1.6;color:#aaaaaa">{footer}<br><a href="{DROP_URL}/drop/unsubscribe/{token}" style="color:#cccccc;text-decoration:underline">Abonelikten çık / Kaydı sil</a><br><a href="{DROP_URL}" style="color:#cccccc">vintorastore.online</a></td></tr></table></td></tr></table></body></html>'''
+
 def mail_ready(): return bool(os.getenv('RESEND_API_KEY') and os.getenv('DROP_FROM'))
 def drop_mail(email, subject, body):
     payload = json.dumps({'from':os.environ['DROP_FROM'],'to':[email],'subject':subject,'html':body}).encode()
@@ -169,7 +174,7 @@ def drop_subscribe():
         if c.execute('SELECT 1 FROM drop_subscribers WHERE email=%s',(email,)).fetchone(): return jsonify(ok=True)
         c.execute('UPDATE drop_rate SET last_send=%s WHERE id=1',(now,))
         c.execute('INSERT INTO drop_subscribers(email,token) VALUES (%s,%s)',(email,token))
-        try: drop_mail(email,'VINTORA | Aboneliğini doğrula',f'<h2>JOIN THE ARCHIVE</h2><p>Yeni ürün duyurularını almak için <a href="{DROP_URL}/drop/confirm/{token}">aboneliğini doğrula</a>.</p><p>Bu isteği sen yapmadıysan yok say veya <a href="{DROP_URL}/drop/unsubscribe/{token}">kaydı sil</a>.</p>')
+        try: drop_mail(email,'VINTORA | Aboneliğini doğrula',drop_template('JOIN THE ARCHIVE.','Yeni ürün duyurularını almak için aboneliğini doğrula.','ABONELİĞİ DOĞRULA',f'{DROP_URL}/drop/confirm/{token}',token,True))
         except (URLError,TimeoutError):
             c.execute('DELETE FROM drop_subscribers WHERE email=%s',(email,)); return error('E-posta gönderilemedi. Tekrar dene.',503)
     return jsonify(ok=True)
@@ -203,7 +208,7 @@ def drop_send():
     sent=failed=0
     for email,token in recipients:
         try:
-            drop_mail(email,subject, f'<h1>VINTORA / NEW DROP</h1><p>{escape(body).replace(chr(10),"<br>")}</p><p><a href="{DROP_URL}">Koleksiyonu keşfet</a></p><p><a href="{DROP_URL}/drop/unsubscribe/{token}">Abonelikten çık</a></p>'); sent+=1
+            drop_mail(email,subject,drop_template('THE DROP IS LIVE.',body,'SHOP THE DROP',DROP_URL,token)); sent+=1
         except (URLError,TimeoutError): failed+=1
         time.sleep(.55)
     return jsonify(sent=sent,failed=failed)
