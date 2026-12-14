@@ -1,4 +1,7 @@
 import psycopg
+from urllib.request import Request, urlopen
+from urllib.error import URLError
+from html import escape
 import os, json, secrets, hmac, re, time, base64, hashlib, struct
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,6 +42,15 @@ with db() as c:
     c.execute("CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY, data TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, data TEXT, created_at TIMESTAMPTZ DEFAULT NOW())")
     c.execute("INSERT INTO catalog (id, data) VALUES (1, %s) ON CONFLICT (id) DO NOTHING", ((ROOT / "demo.json").read_text(),))
+
+with db() as c:
+    c.execute("CREATE TABLE IF NOT EXISTS drop_subscribers (email TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, confirmed BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ DEFAULT NOW())")
+    c.execute("ALTER TABLE drop_subscribers ENABLE ROW LEVEL SECURITY")
+    c.execute("REVOKE ALL ON TABLE drop_subscribers FROM anon, authenticated")
+    c.execute("CREATE TABLE IF NOT EXISTS drop_rate (id INTEGER PRIMARY KEY, last_send BIGINT NOT NULL DEFAULT 0)")
+    c.execute("ALTER TABLE drop_rate ENABLE ROW LEVEL SECURITY")
+    c.execute("REVOKE ALL ON TABLE drop_rate FROM anon, authenticated")
+    c.execute("INSERT INTO drop_rate (id) VALUES (1) ON CONFLICT DO NOTHING")
 
 def catalog(c): return json.loads(c.execute('SELECT data FROM catalog WHERE id=1').fetchone()[0])
 def error(msg,status=400): return jsonify(error=msg),status
@@ -132,6 +144,69 @@ def admin_assets(name):
 @app.get('/admin-sw.js')
 def admin_sw():
     return send_file(ROOT / 'Vintora_Admin' / 'admin-sw.js', max_age=0)
+
+
+
+DROP_URL = 'https://vintorastore.online'
+def mail_ready(): return bool(os.getenv('RESEND_API_KEY') and os.getenv('DROP_FROM'))
+def drop_mail(email, subject, body):
+    payload = json.dumps({'from':os.environ['DROP_FROM'],'to':[email],'subject':subject,'html':body}).encode()
+    req = Request('https://api.resend.com/emails',data=payload,headers={'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],'Content-Type':'application/json','User-Agent':'Vintora/1.0'},method='POST')
+    with urlopen(req,timeout=8) as response: return response.status in (200,201,202)
+
+@app.post('/api/drop/subscribe')
+def drop_subscribe():
+    if not mail_ready(): return error('E-posta sistemi henüz aktif değil.',503)
+    if request.headers.get('Origin') != os.getenv('VINTORA_ORIGIN',DROP_URL): return error('Geçersiz kaynak',403)
+    data=request.get_json(silent=True) or {}
+    if not isinstance(data,dict): return error('Geçersiz istek')
+    email=data.get('email')
+    if not isinstance(email,str) or len(email)>254 or not re.fullmatch(r'[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+',email.strip()) or data.get('consent') is not True: return error('Geçerli e-posta ve onay gerekli.')
+    email=email.strip().lower(); token=secrets.token_urlsafe(32)
+    with db() as c:
+        now=int(time.time()); last=c.execute('SELECT last_send FROM drop_rate WHERE id=1 FOR UPDATE').fetchone()[0]
+        if now-last<10: return error('Lütfen 10 saniye sonra tekrar dene.',429)
+        if c.execute('SELECT 1 FROM drop_subscribers WHERE email=%s',(email,)).fetchone(): return jsonify(ok=True)
+        c.execute('UPDATE drop_rate SET last_send=%s WHERE id=1',(now,))
+        c.execute('INSERT INTO drop_subscribers(email,token) VALUES (%s,%s)',(email,token))
+        try: drop_mail(email,'VINTORA | Aboneliğini doğrula',f'<h2>JOIN THE ARCHIVE</h2><p>Yeni ürün duyurularını almak için <a href="{DROP_URL}/drop/confirm/{token}">aboneliğini doğrula</a>.</p><p>Bu isteği sen yapmadıysan yok say veya <a href="{DROP_URL}/drop/unsubscribe/{token}">kaydı sil</a>.</p>')
+        except (URLError,TimeoutError):
+            c.execute('DELETE FROM drop_subscribers WHERE email=%s',(email,)); return error('E-posta gönderilemedi. Tekrar dene.',503)
+    return jsonify(ok=True)
+
+@app.route('/drop/<action>/<token>',methods=['GET','POST'])
+def drop_action(action,token):
+    if action not in ('confirm','unsubscribe') or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token): return error('Geçersiz bağlantı',404)
+    label='Aboneliği doğrula' if action=='confirm' else 'Abonelikten çık'
+    if request.method=='GET': return f'<meta charset="utf-8"><title>VINTORA</title><h1>VINTORA</h1><form method="post"><button>{label}</button></form>'
+    with db() as c:
+        if action=='confirm': c.execute('UPDATE drop_subscribers SET confirmed=TRUE WHERE token=%s',(token,))
+        else: c.execute('DELETE FROM drop_subscribers WHERE token=%s',(token,))
+    return '<meta charset="utf-8"><h1>İşlem tamamlandı.</h1><a href="/">VINTORA</a>'
+
+@app.get('/api/drop/stats')
+def drop_stats():
+    if not session.get('admin'): return error('Yetkisiz',401)
+    with db() as c: count=c.execute('SELECT count(*) FROM drop_subscribers WHERE confirmed').fetchone()[0]
+    return jsonify(count=count,ready=mail_ready())
+
+@app.post('/api/drop/send')
+def drop_send():
+    if not session.get('admin'): return error('Yetkisiz',401)
+    if not mail_ready(): return error('Resend ayarları eksik.',503)
+    data=request.get_json(silent=True) or {}
+    if not isinstance(data,dict): return error('Geçersiz istek')
+    subject,body=data.get('subject'),data.get('body')
+    if not isinstance(subject,str) or not 1<=len(subject.strip())<=120 or not isinstance(body,str) or not 1<=len(body.strip())<=2000: return error('Başlık ve mesaj gerekli.')
+    with db() as c: recipients=c.execute('SELECT email,token FROM drop_subscribers WHERE confirmed ORDER BY email LIMIT 11').fetchall()
+    if len(recipients)>10: return error("10 üzeri abone için kuyruklu gönderim kurulmalı.",409)
+    sent=failed=0
+    for email,token in recipients:
+        try:
+            drop_mail(email,subject, f'<h1>VINTORA / NEW DROP</h1><p>{escape(body).replace(chr(10),"<br>")}</p><p><a href="{DROP_URL}">Koleksiyonu keşfet</a></p><p><a href="{DROP_URL}/drop/unsubscribe/{token}">Abonelikten çık</a></p>'); sent+=1
+        except (URLError,TimeoutError): failed+=1
+        time.sleep(.55)
+    return jsonify(sent=sent,failed=failed)
 
 
 if __name__=='__main__': app.run(host='127.0.0.1',port=5000)
