@@ -75,4 +75,20 @@ def orders():
    items.append(dict(name=p['name'],qty=q,price=p['price']));total+=round(p['price']*100)*q
   id=secrets.token_hex(6);o=dict(id=id,contact=contact,items=items,total=total/100,status='Talep')
   c.execute('INSERT INTO orders (id,data) VALUES (%s,%s)',(id,json.dumps(o)));return jsonify(id=id),201
+     
+@app.get('/admin')
+def admin_page():
+    return send_file(ROOT / 'Vintora_Admin' / 'admin.html', max_age=0)
+
+@app.get('/admin-assets/<name>')
+def admin_assets(name):
+    if name not in ('admin.webmanifest', 'admin-icon.png', 'admin-192.png', 'admin-512.png'):
+        return '', 404
+    return send_file(ROOT / 'Vintora_Admin' / name)
+
+@app.get('/admin-sw.js')
+def admin_sw():
+    return send_file(ROOT / 'Vintora_Admin' / 'admin-sw.js', max_age=0)
+
+
 if __name__=='__main__': app.run(host='127.0.0.1',port=5000)
