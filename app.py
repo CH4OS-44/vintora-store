@@ -10,7 +10,6 @@ app.config.update(MAX_CONTENT_LENGTH=24*1024*1024, SESSION_COOKIE_HTTPONLY=True,
 password=os.environ.get('VINTORA_PASSWORD')
 if not password or len(password)<12: raise RuntimeError('VINTORA_PASSWORD en az 12 karakter olmalı.')
 password_hash=generate_password_hash(password)
-import psycopg
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 
