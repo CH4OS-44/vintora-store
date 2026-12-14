@@ -1,5 +1,5 @@
 import psycopg
-import os, json, sqlite3, secrets, hmac, re
+import os, json, secrets, hmac, re, time, base64, hashlib, struct
 from pathlib import Path
 from urllib.parse import urlsplit
 from flask import Flask, request, session, jsonify, send_file
@@ -10,6 +10,21 @@ app.config.update(MAX_CONTENT_LENGTH=24*1024*1024, SESSION_COOKIE_HTTPONLY=True,
 password=os.environ.get('VINTORA_PASSWORD')
 if not password or len(password)<12: raise RuntimeError('VINTORA_PASSWORD en az 12 karakter olmalı.')
 password_hash=generate_password_hash(password)
+TOTP_SECRET = os.environ['VINTORA_TOTP_SECRET'].strip().upper().replace(' ', '')
+TOTP_KEY = base64.b32decode(TOTP_SECRET + '=' * (-len(TOTP_SECRET) % 8))
+if len(TOTP_KEY) < 20: raise RuntimeError('TOTP anahtarı çok kısa')
+app.config.update(SESSION_COOKIE_SECURE=True)
+
+def matching_step(code):
+    if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code): return None
+    step = int(time.time()) // 30
+    for n in (step, step-1, step+1):
+        digest = hmac.new(TOTP_KEY, struct.pack('>Q', n), hashlib.sha1).digest()
+        offset = digest[-1] & 15
+        value = (struct.unpack('>I', digest[offset:offset+4])[0] & 0x7fffffff) % 1000000
+        if hmac.compare_digest(f'{value:06d}', code): return n
+    return None
+
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 
@@ -17,6 +32,10 @@ def db():
     return psycopg.connect(DATABASE_URL, sslmode="require")
 
 with db() as c:
+    c.execute("CREATE TABLE IF NOT EXISTS admin_security (id INTEGER PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, blocked_until BIGINT NOT NULL DEFAULT 0, last_step BIGINT NOT NULL DEFAULT -1)")
+    c.execute("ALTER TABLE admin_security ENABLE ROW LEVEL SECURITY")
+    c.execute("REVOKE ALL ON TABLE admin_security FROM anon, authenticated")
+    c.execute("INSERT INTO admin_security (id) VALUES (1) ON CONFLICT DO NOTHING")
     c.execute("CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY, data TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, data TEXT, created_at TIMESTAMPTZ DEFAULT NOW())")
     c.execute("INSERT INTO catalog (id, data) VALUES (1, %s) ON CONFLICT (id) DO NOTHING", ((ROOT / "demo.json").read_text(),))
@@ -25,6 +44,11 @@ def catalog(c): return json.loads(c.execute('SELECT data FROM catalog WHERE id=1
 def error(msg,status=400): return jsonify(error=msg),status
 @app.before_request
 def guard():
+ if session.get('admin'):
+  if session.get('security_version') != 2 or time.time() - session.get('last_active', 0) >= 1800:
+   session.clear()
+  elif request.path in ('/api/session','/api/products','/api/orders','/api/activity'):
+   session['last_active'] = int(time.time())
  if request.method in ('POST','PUT') and request.headers.get('Origin') and request.headers['Origin']!=os.environ.get('VINTORA_ORIGIN',request.host_url.rstrip('/')): return error('Geçersiz kaynak',403)
 @app.get('/')
 def home(): return send_file(ROOT/'index.html')
@@ -35,9 +59,23 @@ def favicon():
 def status(): return ('',204) if session.get('admin') else ('',401)
 @app.post('/api/login')
 def login():
- p=(request.get_json(silent=True) or {}).get('password','');
- if not isinstance(p,str) or not check_password_hash(password_hash,p): return error('Giriş başarısız',401)
- session.clear();session['admin']=True;return ('',204)
+ data = request.get_json(silent=True)
+ if not isinstance(data, dict): data = {}
+ p, code = data.get('password'), data.get('otp')
+ with db() as c:
+  failures, blocked, last_step = c.execute('SELECT failures, blocked_until, last_step FROM admin_security WHERE id=1 FOR UPDATE').fetchone()
+  now = int(time.time())
+  if blocked > now: return error('Çok fazla deneme. 15 dakika sonra tekrar deneyin.',429)
+  if blocked: failures = 0
+  step = matching_step(code) if isinstance(p,str) and len(p)<=1024 and check_password_hash(password_hash,p) else None
+  if step is None or step <= last_step:
+   failures += 1
+   c.execute('UPDATE admin_security SET failures=%s, blocked_until=%s WHERE id=1',(failures,now+900 if failures>=5 else 0))
+   return error('Çok fazla deneme. 15 dakika sonra tekrar deneyin.' if failures>=5 else 'Şifre veya doğrulama kodu geçersiz.',429 if failures>=5 else 401)
+  c.execute('UPDATE admin_security SET failures=0, blocked_until=0, last_step=%s WHERE id=1',(step,))
+ session.clear(); session.update(admin=True, security_version=2, last_active=int(time.time())); return '',204
+@app.post('/api/activity')
+def activity(): return ('',204) if session.get('admin') else ('',401)
 @app.post('/api/logout')
 def logout(): session.clear();return ('',204)
 @app.route('/api/products',methods=['GET','PUT'])
