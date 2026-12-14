@@ -148,14 +148,15 @@ def admin_sw():
 
 
 DROP_URL = 'https://vintorastore.online'
-def drop_template(title, message, button, link, token, confirmation=False):
+def drop_template(title, message, button, link, token, confirmation=False, photos=()):
+    pictures = ''.join(f'<p><img src="cid:drop-{i}" width="500" alt="Ürün fotoğrafı {i+1}" style="display:block;width:100%;max-width:500px;height:auto;border:0"></p>' for i in range(len(photos)))
     safe_message = escape(message).replace(chr(10), '<br>')
     footer = 'Bu isteği sen yapmadıysan mesajı yok sayabilirsin.' if confirmation else 'Bu mesajı VINTORA ürün duyurularına abone olduğun için aldın.'
-    return f'''<!doctype html><html lang="tr"><body style="margin:0;background:#090909;color:#eeeeee;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#090909"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#141414;border:1px solid #333333"><tr><td align="center" style="padding:24px;background:#090909;color:#eeeeee"><div style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:36px;font-weight:900;font-style:italic;letter-spacing:3px">VINTORA</div><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">🇬🇧 UK UNDERGROUND / ARCHIVE</div></td></tr><tr><td align="center"><img src="{DROP_URL}/static/drop-art.jpg" width="560" alt="VINTORA Underground Archive" style="display:block;width:100%;max-width:560px;height:auto;border:0"></td></tr><tr><td style="padding:28px;color:#eeeeee"><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">EXCLUSIVE ACCESS / 001</div><h1 style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:34px;font-style:italic;line-height:1.05;margin:16px 0;color:#eeeeee">{escape(title)}</h1><p style="font-size:16px;line-height:1.65;overflow-wrap:anywhere;color:#eeeeee">{safe_message}</p><table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c5e84b" style="padding:15px 22px"><a href="{escape(link,quote=True)}" style="color:#111111;text-decoration:none;font-weight:bold">{escape(button)} →</a></td></tr></table><p style="font-size:12px;letter-spacing:2px;color:#aaaaaa;margin-top:30px">NOT FOR EVERYONE. / OLD SOUL. NEW ERA.</p></td></tr><tr><td align="center" style="padding:22px;border-top:1px solid #333333;font-size:12px;line-height:1.6;color:#aaaaaa">{footer}<br><a href="{DROP_URL}/drop/unsubscribe/{token}" style="color:#cccccc;text-decoration:underline">Abonelikten çık / Kaydı sil</a><br><a href="{DROP_URL}" style="color:#cccccc">vintorastore.online</a></td></tr></table></td></tr></table></body></html>'''
+    return f'''<!doctype html><html lang="tr"><body style="margin:0;background:#090909;color:#eeeeee;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#090909"><tr><td align="center" style="padding:24px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#141414;border:1px solid #333333"><tr><td align="center" style="padding:24px;background:#090909;color:#eeeeee"><div style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:36px;font-weight:900;font-style:italic;letter-spacing:3px">VINTORA</div><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">🇬🇧 UK UNDERGROUND / ARCHIVE</div></td></tr><tr><td align="center"><img src="{DROP_URL}/static/drop-art.jpg" width="560" alt="VINTORA Underground Archive" style="display:block;width:100%;max-width:560px;height:auto;border:0"></td></tr><tr><td style="padding:28px;color:#eeeeee"><div style="font-size:11px;letter-spacing:2px;color:#c5e84b">EXCLUSIVE ACCESS / 001</div><h1 style="font-family:Impact,Arial Black,Arial,sans-serif;font-size:34px;font-style:italic;line-height:1.05;margin:16px 0;color:#eeeeee">{escape(title)}</h1><p style="font-size:16px;line-height:1.65;overflow-wrap:anywhere;color:#eeeeee">{safe_message}</p>{pictures}<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c5e84b" style="padding:15px 22px"><a href="{escape(link,quote=True)}" style="color:#111111;text-decoration:none;font-weight:bold">{escape(button)} →</a></td></tr></table><p style="font-size:12px;letter-spacing:2px;color:#aaaaaa;margin-top:30px">NOT FOR EVERYONE. / OLD SOUL. NEW ERA.</p></td></tr><tr><td align="center" style="padding:22px;border-top:1px solid #333333;font-size:12px;line-height:1.6;color:#aaaaaa">{footer}<br><a href="{DROP_URL}/drop/unsubscribe/{token}" style="color:#cccccc;text-decoration:underline">Abonelikten çık / Kaydı sil</a><br><a href="{DROP_URL}" style="color:#cccccc">vintorastore.online</a></td></tr></table></td></tr></table></body></html>'''
 
 def mail_ready(): return bool(os.getenv('RESEND_API_KEY') and os.getenv('DROP_FROM'))
-def drop_mail(email, subject, body):
-    payload = json.dumps({'from':os.environ['DROP_FROM'],'to':[email],'subject':subject,'html':body}).encode()
+def drop_mail(email, subject, body, photos=()):
+    payload = json.dumps({'from':os.environ['DROP_FROM'],'to':[email],'subject':subject,'html':body, **({'attachments':[{'filename':f'product-{i+1}.jpg','content':p,'content_id':f'drop-{i}'} for i,p in enumerate(photos)]} if photos else {})}).encode()
     req = Request('https://api.resend.com/emails',data=payload,headers={'Authorization':'Bearer '+os.environ['RESEND_API_KEY'],'Content-Type':'application/json','User-Agent':'Vintora/1.0'},method='POST')
     with urlopen(req,timeout=8) as response: return response.status in (200,201,202)
 
@@ -203,12 +204,23 @@ def drop_send():
     if not isinstance(data,dict): return error('Geçersiz istek')
     subject,body=data.get('subject'),data.get('body')
     if not isinstance(subject,str) or not 1<=len(subject.strip())<=120 or not isinstance(body,str) or not 1<=len(body.strip())<=2000: return error('Başlık ve mesaj gerekli.')
+    images=data.get('photos',[])
+    if not isinstance(images,list) or len(images)>3: return error('En fazla 3 fotoğraf.')
+    photos=[]
+    for im in images:
+        if not isinstance(im,str) or len(im)>1400000 or not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/=]+',im): return error('Geçersiz fotoğraf.')
+        encoded=im.split(',',1)[1]
+        try: raw=base64.b64decode(encoded,validate=True)
+        except ValueError: return error('Geçersiz fotoğraf.')
+        if not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'): return error('JPEG gerekli.')
+        photos.append(encoded)
     with db() as c: recipients=c.execute('SELECT email,token FROM drop_subscribers WHERE confirmed ORDER BY email LIMIT 11').fetchall()
     if len(recipients)>10: return error("10 üzeri abone için kuyruklu gönderim kurulmalı.",409)
     sent=failed=0
     for email,token in recipients:
         try:
-            drop_mail(email,subject,drop_template('THE DROP IS LIVE.',body,'SHOP THE DROP',DROP_URL,token)); sent+=1
+            if drop_mail(email,subject,drop_template('THE DROP IS LIVE.',body,'SHOP THE DROP',DROP_URL,token,photos=photos),photos): sent+=1
+            else: failed+=1
         except (URLError,TimeoutError): failed+=1
         time.sleep(.55)
     return jsonify(sent=sent,failed=failed)
