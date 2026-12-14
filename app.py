@@ -52,6 +52,8 @@ def guard():
  if request.method in ('POST','PUT') and request.headers.get('Origin') and request.headers['Origin']!=os.environ.get('VINTORA_ORIGIN',request.host_url.rstrip('/')): return error('Geçersiz kaynak',403)
 @app.get('/')
 def home(): return send_file(ROOT/'index.html')
+@app.get('/urun/<product_id>')
+def product_page(product_id): return send_file(ROOT/'index.html')
 @app.get('/favicon.png')
 def favicon():
     return send_file(ROOT / 'favicon.png')
@@ -95,6 +97,9 @@ def products():
     if link:
      u=urlsplit(link); assert u.scheme=='https' and u.netloc in ('shopier.com','www.shopier.com') and u.path not in ('','/')
     assert isinstance(p['photo'],str) and len(p['photo'])<=2800000 and (not p['photo'] or re.fullmatch(r'data:image/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+',p['photo']))
+    photos=p.get('photos',[])
+    assert isinstance(photos,list) and len(photos)<=6
+    assert all(isinstance(im,str) and len(im)<=2800000 and re.fullmatch(r'data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+',im) for im in photos)
   except (AssertionError,KeyError,TypeError): return error('Geçersiz ürün')
   c.execute('UPDATE catalog SET data=%s WHERE id=1',(json.dumps(rows),));return ('',204)
 @app.route('/api/orders',methods=['GET','POST'])
