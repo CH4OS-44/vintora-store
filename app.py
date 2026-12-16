@@ -52,6 +52,18 @@ with db() as c:
     c.execute("REVOKE ALL ON TABLE drop_rate FROM anon, authenticated")
     c.execute("INSERT INTO drop_rate (id) VALUES (1) ON CONFLICT DO NOTHING")
 
+
+# VINTORA_SANA_OZEL_NOT_DB_START
+with db() as c:
+    c.execute("CREATE TABLE IF NOT EXISTS love_notes (id TEXT PRIMARY KEY, message TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())")
+    c.execute("ALTER TABLE love_notes ENABLE ROW LEVEL SECURITY")
+    c.execute("REVOKE ALL ON TABLE love_notes FROM PUBLIC, anon, authenticated")
+    c.execute("CREATE TABLE IF NOT EXISTS love_note_rate (id INTEGER PRIMARY KEY, last_send BIGINT NOT NULL DEFAULT 0)")
+    c.execute("ALTER TABLE love_note_rate ENABLE ROW LEVEL SECURITY")
+    c.execute("REVOKE ALL ON TABLE love_note_rate FROM PUBLIC, anon, authenticated")
+    c.execute("INSERT INTO love_note_rate (id) VALUES (1) ON CONFLICT DO NOTHING")
+# VINTORA_SANA_OZEL_NOT_DB_END
+
 def catalog(c): return json.loads(c.execute('SELECT data FROM catalog WHERE id=1').fetchone()[0])
 def error(msg,status=400): return jsonify(error=msg),status
 @app.before_request
@@ -59,7 +71,7 @@ def guard():
  if session.get('admin'):
   if session.get('security_version') != 2 or time.time() - session.get('last_active', 0) >= 1800:
    session.clear()
-  elif request.path in ('/api/session','/api/products','/api/orders','/api/activity'):
+  elif request.path in ('/api/session','/api/products','/api/orders','/api/activity','/api/love/notes'):
    session['last_active'] = int(time.time())
  if request.method in ('POST','PUT') and request.headers.get('Origin') and request.headers['Origin']!=os.environ.get('VINTORA_ORIGIN',request.host_url.rstrip('/')): return error('Geçersiz kaynak',403)
 @app.get('/')
@@ -225,5 +237,51 @@ def drop_send():
         time.sleep(.55)
     return jsonify(sent=sent,failed=failed)
 
+
+
+# VINTORA_SANA_OZEL_NOT_API_START
+# This is a verifier of a derived, high-entropy token, not the photo decryption code.
+LOVE_NOTE_VERIFIER = "04909e6728d05a9b099f54c5574d1cc7cf09198a248c749ddeb60c364518eaf9"
+
+@app.after_request
+def love_no_cache(response):
+    if request.path.startswith('/api/love/'):
+        response.headers['Cache-Control'] = 'no-store, private'
+    return response
+
+@app.post('/api/love/note')
+def love_note():
+    if os.environ.get('VINTORA_LOVE_DISABLED') == '1':
+        return error('Not bırakma özelliği kapalı.', 403)
+    if not request.is_json or (request.content_length or 0) > 8192:
+        return error('Geçersiz istek.', 400)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error('Geçersiz istek.', 400)
+    token = data.get('token')
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{64}', token) or not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), LOVE_NOTE_VERIFIER):
+        return error('Yetkisiz', 401)
+    message = data.get('message')
+    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 1200 or '\x00' in message:
+        return error('1–1200 karakter arasında bir not yaz.', 400)
+    with db() as c:
+        now = int(time.time())
+        last = c.execute('SELECT last_send FROM love_note_rate WHERE id=1 FOR UPDATE').fetchone()[0]
+        if now-last < 8:
+            return error('Yeni bir not göndermek için birkaç saniye bekle.', 429)
+        if c.execute('SELECT count(*) FROM love_notes').fetchone()[0] >= 1000:
+            return error('Not kutusu dolu.', 409)
+        c.execute('INSERT INTO love_notes (id,message) VALUES (%s,%s)', (secrets.token_hex(16), message.strip()))
+        c.execute('UPDATE love_note_rate SET last_send=%s WHERE id=1', (now,))
+    return jsonify(ok=True), 201
+
+@app.get('/api/love/notes')
+def love_notes():
+    if not session.get('admin'):
+        return error('Yetkisiz', 401)
+    with db() as c:
+        rows = c.execute('SELECT id,message,created_at FROM love_notes ORDER BY created_at DESC LIMIT 1000').fetchall()
+    return jsonify([{'id':r[0], 'message':r[1], 'created_at':r[2].isoformat()} for r in rows])
+# VINTORA_SANA_OZEL_NOT_API_END
 
 if __name__=='__main__': app.run(host='127.0.0.1',port=5000)
